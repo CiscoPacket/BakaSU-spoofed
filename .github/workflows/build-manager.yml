@@ -145,8 +145,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build_type: [ "release", "debug" ]
-        build_variant: [ "mobile", "wear" ]
+        include:
+          - build_type: "release"
+            build_variant: "mobile"
+            spoofed: false
+          - build_type: "release"
+            build_variant: "mobile"
+            spoofed: true
+          - build_type: "debug"
+            build_variant: "mobile"
+            spoofed: false
+          - build_type: "release"
+            build_variant: "wear"
+            spoofed: false
+          - build_type: "debug"
+            build_variant: "wear"
+            spoofed: false
     defaults:
       run:
         working-directory: ./manager
@@ -156,6 +170,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Spoof package identity
+        if: matrix.spoofed
+        run: python3 spoof.py
 
       - name: Determine commit for build
         id: commit
@@ -203,33 +221,45 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: ${{ github.event_name == 'pull_request' || matrix.spoofed }}
 
       - name: Build APK
         run: |
           build_args=("-Pcommit=${{ steps.commit.outputs.COMMIT_SHA }}")
-          if [ "${{ github.event_name }}" == "pull_request" ]; then
-            export KSU_PACKAGE_NAME="com.resukisu.resukisu.pr${{github.event.pull_request.number}}"
-            build_args+=(-PIS_PR_BUILD=true "-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME")
-          elif [ "${{ github.ref_type }}" != "tag" ] && [ "${{ github.ref_name }}" != "main" ]; then
-            export KSU_PACKAGE_NAME="com.resukisu.resukisu.dev"
-            export KSU_NAME="BakaSU-DEV"
-            build_args+=("-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME" "-PKSU_NAME=$KSU_NAME")
+          gradle_args=()
+          if [ "${{ matrix.spoofed }}" == "true" ]; then
+            build_args+=(-PIS_SPOOFED_BUILD=true)
+            if [ "${{ github.event_name }}" == "pull_request" ]; then
+              build_args+=(-PIS_PR_BUILD=true)
+            elif [ "${{ github.ref_type }}" != "tag" ] && [ "${{ github.ref_name }}" != "main" ]; then
+              export KSU_NAME="BakaSU-DEV"
+              build_args+=("-PKSU_NAME=$KSU_NAME")
+            fi
+          else
+            gradle_args+=(--build-cache)
+            if [ "${{ github.event_name }}" == "pull_request" ]; then
+              export KSU_PACKAGE_NAME="com.resukisu.resukisu.pr${{github.event.pull_request.number}}"
+              build_args+=(-PIS_PR_BUILD=true "-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME")
+            elif [ "${{ github.ref_type }}" != "tag" ] && [ "${{ github.ref_name }}" != "main" ]; then
+              export KSU_PACKAGE_NAME="com.resukisu.resukisu.dev"
+              export KSU_NAME="BakaSU-DEV"
+              build_args+=("-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME" "-PKSU_NAME=$KSU_NAME")
+            fi
           fi
 
           manager_build_type="${{ matrix.build_type }}"
-          ./gradlew --build-cache ":${{ matrix.build_variant }}:assemble${manager_build_type^}" "${build_args[@]}"
+          ./gradlew "${gradle_args[@]}" ":${{ matrix.build_variant }}:assemble${manager_build_type^}" "${build_args[@]}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Manager-gradle-${{ matrix.build_variant }}-${{ matrix.build_type }}
+          name: ${{ matrix.spoofed && 'manager-spoofed-gradle-release' || format('Manager-gradle-{0}-{1}', matrix.build_variant, matrix.build_type) }}
           path: manager/${{ matrix.build_variant }}/build/outputs/apk/${{ matrix.build_type }}/*.apk
 
       - name: Upload mappings
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.build_variant == 'wear' && 'Wear-Manager-mapping' || 'Manager-mapping' }}
+          name: ${{ matrix.spoofed && 'manager-spoofed-mapping' || (matrix.build_variant == 'wear' && 'Wear-Manager-mapping' || 'Manager-mapping') }}
           path: manager/${{ matrix.build_variant }}/build/outputs/mapping/${{ matrix.build_type }}/
           if-no-files-found: ignore
 
@@ -240,8 +270,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build_type: [ "release", "debug" ]
-        build_variant: [ "mobile", "wear" ]
+        include:
+          - build_type: "release"
+            build_variant: "mobile"
+            spoofed: false
+          - build_type: "release"
+            build_variant: "mobile"
+            spoofed: true
+          - build_type: "debug"
+            build_variant: "mobile"
+            spoofed: false
+          - build_type: "release"
+            build_variant: "wear"
+            spoofed: false
+          - build_type: "debug"
+            build_variant: "wear"
+            spoofed: false
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -251,7 +295,7 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v8
         with:
-          name: Manager-gradle-${{ matrix.build_variant }}-${{ matrix.build_type }}
+          name: ${{ matrix.spoofed && 'manager-spoofed-gradle-release' || format('Manager-gradle-{0}-{1}', matrix.build_variant, matrix.build_type) }}
           path: artifacts/manager
       
       - name: Download arm64 ksud
@@ -346,14 +390,14 @@ jobs:
       - name: Delete gradle build
         uses: GeekyEggo/delete-artifact@v6
         with:
-          name: Manager-gradle-${{ matrix.build_variant }}-${{ matrix.build_type }}
+          name: ${{ matrix.spoofed && 'manager-spoofed-gradle-release' || format('Manager-gradle-{0}-{1}', matrix.build_variant, matrix.build_type) }}
         
       # Installed Managers fetch "Manager-release" for in-app Beta updates, so the mobile
-      # artifact keeps that legacy name; wear gets its own artifact.
+      # artifact keeps that legacy name; wear and spoofed builds get their own artifacts.
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.build_variant == 'wear' && format('Wear-Manager-{0}', matrix.build_type) || format('Manager-{0}', matrix.build_type) }}
+          name: ${{ matrix.spoofed && 'manager-spoofed' || (matrix.build_variant == 'wear' && format('Wear-Manager-{0}', matrix.build_type) || format('Manager-{0}', matrix.build_type)) }}
           path: dist/*.apk
 
   telegram-bot-api:
