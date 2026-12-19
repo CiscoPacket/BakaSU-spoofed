@@ -12,7 +12,28 @@ on:
         required: false
         default: ''
         type: string
+      expected_size:
+        description: 'Custom expected signature size (e.g. 0x02cc)'
+        required: false
+        default: ''
+        type: string
+      expected_hash:
+        description: 'Custom expected signature SHA256 hash'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
+    inputs:
+      expected_size:
+        description: 'Custom expected signature size (e.g. 0x02cc)'
+        required: false
+        default: ''
+        type: string
+      expected_hash:
+        description: 'Custom expected signature SHA256 hash'
+        required: false
+        default: ''
+        type: string
 jobs:
   build-lkm:
     strategy:
@@ -37,3 +58,5 @@ jobs:
       arch: ${{ matrix.arch }}
       expected_pr_build_size: ${{ inputs.expected_pr_build_size || '' }}
       expected_pr_build_hash: ${{ inputs.expected_pr_build_hash || '' }}
+      expected_size: ${{ inputs.expected_size || vars.KSU_EXPECTED_SIZE || '' }}
+      expected_hash: ${{ inputs.expected_hash || vars.KSU_EXPECTED_HASH || '' }}
