@@ -33,7 +33,6 @@ APP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
 KSUD_LIB_PATTERN = re.compile(r"^lib([a-z][a-z0-9_]{3,})\.so$")
 INTENT_FILTER_PATTERN = re.compile(r"\s*<intent-filter>.*?</intent-filter>", re.DOTALL)
 STRIPPED_FILTER_MARKERS = (
-    'android:scheme="ksu"',
     'android:mimeType="application/zip"',
     'android:mimeType="application/vnd.android.package-archive"',
 )
@@ -371,6 +370,7 @@ def spoof_manager(
         (".fileprovider", f".{fileprovider_suffix}"),
         (".wearfiles", f".{wearfiles_suffix}"),
         ("${applicationId}.webui", f"${{applicationId}}.{webui_affinity}"),
+        ('android:scheme="ksu"', f'android:scheme="{deep_link_scheme}"'),
     ]
 
     exact_file_replacements: Dict[str, List[Tuple[str, str]]] = {
@@ -524,6 +524,7 @@ def spoof_manager(
         "ksud_lib": new_ksud_lib,
         "core_lib": new_core_lib,
         "adb_lib": new_adb_lib,
+        "deep_link_scheme": deep_link_scheme,
         "stripped_filters": str(stripped_filters),
         "modified_files": str(modified_files),
         "replacements": str(total_replacements),
@@ -589,6 +590,7 @@ def main(argv: Sequence[str]) -> int:
     print(f"[{mode}] ksud lib      : {summary['ksud_lib']}")
     print(f"[{mode}] core lib      : {summary['core_lib']}")
     print(f"[{mode}] adb lib       : {summary['adb_lib']}")
+    print(f"[{mode}] scheme        : {summary['deep_link_scheme']}://")
     print(f"[{mode}] stripped {summary['stripped_filters']} intent-filter(s)")
     print(
         f"[{mode}] updated {summary['modified_files']} file(s) "
