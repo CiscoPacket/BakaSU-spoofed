@@ -30,6 +30,15 @@ def load_jsonc(path: Path) -> dict:
         return jsonc.loads(raw)
 
 
+KSUD_LIB_NAME_PATTERN = re.compile(r"^lib[A-Za-z0-9_]+\.so$")
+
+
+def validate_ksud_lib_name(lib_name: str) -> str:
+    if not KSUD_LIB_NAME_PATTERN.match(lib_name):
+        raise ValueError(f"Invalid ksud library name: {lib_name!r} (expected lib<name>.so)")
+    return lib_name
+
+
 def merge_config(file_cfg: dict, args: argparse.Namespace) -> dict:
     cfg = {
         "signing": {
@@ -43,6 +52,7 @@ def merge_config(file_cfg: dict, args: argparse.Namespace) -> dict:
         "arch": [],
         "output_name": "",
         "strip": False,
+        "ksud_lib_name": "libksud.so",
     }
 
     cfg.update({k: v for k, v in file_cfg.items() if k != "signing"})
@@ -60,6 +70,9 @@ def merge_config(file_cfg: dict, args: argparse.Namespace) -> dict:
         cfg["output_name"] = args.output_name
     if args.strip is not None:
         cfg["strip"] = args.strip
+    if args.ksud_lib_name:
+        cfg["ksud_lib_name"] = args.ksud_lib_name
+    cfg["ksud_lib_name"] = validate_ksud_lib_name(str(cfg.get("ksud_lib_name") or "libksud.so"))
 
     if args.keystore_path:
         cfg["signing"]["keystore_path"] = args.keystore_path
@@ -216,12 +229,13 @@ def collect_existing_arches(apk_path: Path) -> List[str]:
     return arches
 
 
-def collect_existing_ksud_arches(apk_path: Path) -> List[str]:
+def collect_existing_ksud_arches(apk_path: Path, ksud_lib_name: str = "libksud.so") -> List[str]:
     arches = []
     seen = set()
+    suffix = f"/{ksud_lib_name}"
     with ZipFile(apk_path, "r") as zin:
         for name in zin.namelist():
-            if not (name.startswith("lib/") and name.endswith("/libksud.so")):
+            if not (name.startswith("lib/") and name.endswith(suffix)):
                 continue
             parts = name.split("/")
             if len(parts) >= 3 and parts[1] and parts[1] not in seen:
@@ -243,7 +257,9 @@ def repack_apk(
     arch_filters: List[str],
     ksud_by_arch: Dict[str, Path],
     strip_tool: Optional[Path] = None,
+    ksud_lib_name: str = "libksud.so",
 ) -> None:
+    suffix = f"/{ksud_lib_name}"
     with tempfile.TemporaryDirectory() as tmp_dir:
         ksud_bytes_by_arch: Dict[str, bytes] = {}
         for arch, ksud_path in ksud_by_arch.items():
@@ -261,8 +277,8 @@ def repack_apk(
                     if len(parts) >= 3 and parts[1] not in arch_filters:
                         continue
 
-                # Drop original libksud.so only for arches that have a replacement binary.
-                if name.startswith("lib/") and name.endswith("/libksud.so"):
+                # Drop original ksud library only for arches that have a replacement binary.
+                if name.startswith("lib/") and name.endswith(suffix):
                     parts = name.split("/")
                     if len(parts) >= 3 and parts[1] in ksud_bytes_by_arch:
                         continue
@@ -283,19 +299,23 @@ def repack_apk(
                 ksud_bytes = ksud_bytes_by_arch.get(arch)
                 if ksud_bytes is None:
                     continue
-                lib_path = f"lib/{arch}/libksud.so"
+                lib_path = f"lib/{arch}/{ksud_lib_name}"
                 entry = ZipInfo(filename=lib_path)
                 entry.compress_type = ZIP_DEFLATED
                 zout.writestr(entry, ksud_bytes)
 
 
-def assert_required_libs(apk_path: Path, arch_filters: List[str]) -> None:
+def assert_required_libs(
+    apk_path: Path,
+    arch_filters: List[str],
+    ksud_lib_name: str = "libksud.so",
+) -> None:
     with ZipFile(apk_path, "r") as zf:
         names = set(zf.namelist())
-    missing = [arch for arch in arch_filters if f"lib/{arch}/libksud.so" not in names]
+    missing = [arch for arch in arch_filters if f"lib/{arch}/{ksud_lib_name}" not in names]
     if missing:
         raise RuntimeError(
-            "Missing libksud.so in APK for architecture(s): " + ", ".join(missing)
+            f"Missing {ksud_lib_name} in APK for architecture(s): " + ", ".join(missing)
         )
 
 
@@ -330,20 +350,21 @@ def do_repack(args: argparse.Namespace) -> int:
             arch_filters = ["arm64-v8a"]
         print(f"[INFO] No arch configured, using: {', '.join(arch_filters)}")
 
+    ksud_lib_name = cfg["ksud_lib_name"]
     ksud_by_arch = find_ksud_binaries_by_arch(cfg["ksud_build_type"], arch_filters)
     missing_ksud_arches = [arch for arch in arch_filters if arch not in ksud_by_arch]
     if missing_ksud_arches:
-        existing_ksud_arches = set(collect_existing_ksud_arches(apk))
+        existing_ksud_arches = set(collect_existing_ksud_arches(apk, ksud_lib_name))
         missing_in_apk = [arch for arch in missing_ksud_arches if arch not in existing_ksud_arches]
         if missing_in_apk:
             raise RuntimeError(
-                "ksud binary not found and APK has no existing libksud.so for architecture(s): "
+                f"ksud binary not found and APK has no existing {ksud_lib_name} for architecture(s): "
                 + ", ".join(missing_in_apk)
             )
         print(
             "[WARN] ksud binary not found for architecture(s): "
             + ", ".join(missing_ksud_arches)
-            + ". Using existing libksud.so from input APK.",
+            + f". Using existing {ksud_lib_name} from input APK.",
             file=sys.stderr,
         )
 
@@ -371,8 +392,8 @@ def do_repack(args: argparse.Namespace) -> int:
             print(f"[INFO] Strip tool: {strip_tool}")
 
     try:
-        repack_apk(apk, unsigned_path, arch_filters, ksud_by_arch, strip_tool)
-        assert_required_libs(unsigned_path, arch_filters)
+        repack_apk(apk, unsigned_path, arch_filters, ksud_by_arch, strip_tool, ksud_lib_name)
+        assert_required_libs(unsigned_path, arch_filters, ksud_lib_name)
 
         zipalign = find_android_tool("zipalign")
         if zipalign is None:
@@ -468,6 +489,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         default=None,
         help="Disable strip even if config enables it",
+    )
+    repack.add_argument(
+        "--ksud-lib-name",
+        help="Filename to pack ksud under inside lib/<arch>/ (default: libksud.so)",
     )
     repack.add_argument("-o", "--out-dir", help="Output directory override (default: dist)")
     repack.set_defaults(func=do_repack)

@@ -26,6 +26,7 @@ jobs:
       expected_hash: ${{ steps.extract.outputs.expected_hash }}
       custom_expected_size: ${{ steps.extract_custom.outputs.expected_size }}
       custom_expected_hash: ${{ steps.extract_custom.outputs.expected_hash }}
+      spoofed_ksud_lib_name: ${{ steps.spoof_meta.outputs.ksud_lib_name }}
       keystore: ${{ steps.gen.outputs.keystore }}
       keystore_password: ${{ steps.gen.outputs.keystore_password }}
       key_password: ${{ steps.gen.outputs.key_password }}
@@ -106,6 +107,12 @@ jobs:
           echo "Custom certificate size: $SIZE_HEX ($SIZE_DEC bytes)"
           echo "Custom certificate hash: $HASH"
           rm -f key.jks custom-cert.der
+
+      - name: Generate spoofed ksud library name
+        id: spoof_meta
+        run: |
+          stem=$(tr -dc 'a-z' </dev/urandom | head -c8)
+          echo "ksud_lib_name=lib${stem}.so" >> $GITHUB_OUTPUT
 
   build-lkm:
     needs: prepare
@@ -208,7 +215,9 @@ jobs:
 
       - name: Spoof package identity
         if: matrix.spoofed
-        run: python3 spoof.py
+        env:
+          SPOOFED_KSUD_LIB_NAME: ${{ needs.prepare.outputs.spoofed_ksud_lib_name }}
+        run: python3 spoof.py --ksud-lib-name "$SPOOFED_KSUD_LIB_NAME"
 
       - name: Determine commit for build
         id: commit
@@ -266,9 +275,6 @@ jobs:
             build_args+=(-PIS_SPOOFED_BUILD=true)
             if [ "${{ github.event_name }}" == "pull_request" ]; then
               build_args+=(-PIS_PR_BUILD=true)
-            elif [ "${{ github.ref_type }}" != "tag" ] && [ "${{ github.ref_name }}" != "main" ]; then
-              export KSU_NAME="BakaSU-DEV"
-              build_args+=("-PKSU_NAME=$KSU_NAME")
             fi
           else
             gradle_args+=(--build-cache)
@@ -408,7 +414,13 @@ jobs:
 
       - name: Repack and resign
         # Cargo already stripped the release binaries. Stripping again drops the LKM archive.
+        env:
+          SPOOFED_KSUD_LIB_NAME: ${{ needs.prepare.outputs.spoofed_ksud_lib_name }}
         run: |
+          repack_args=()
+          if [ "${{ matrix.spoofed }}" == "true" ]; then
+            repack_args+=(--ksud-lib-name "$SPOOFED_KSUD_LIB_NAME")
+          fi
           python3 repack_apk_multi.py repack \
             -b ${{ matrix.build_type }} \
             -t release \
@@ -420,7 +432,8 @@ jobs:
             -A "$SIGN_KEY_ALIAS" \
             -P "$SIGN_KEYSTORE_PASSWORD" \
             -S "$SIGN_KEY_PASSWORD" \
-            --no-strip
+            --no-strip \
+            "${repack_args[@]}"
 
       - name: Delete gradle build
         uses: GeekyEggo/delete-artifact@v6

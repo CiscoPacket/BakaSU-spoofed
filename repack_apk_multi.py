@@ -62,19 +62,20 @@ def process_single_apk(apk_path: Path, args: argparse.Namespace, out_dir: Path) 
         print(f"[INFO] {apk_path.name} -> auto-detected from APK: {', '.join(arch_filters)}")
     
     # Find ksud binaries
+    ksud_lib_name = repack.validate_ksud_lib_name(args.ksud_lib_name or "libksud.so")
     ksud_build_type = args.ksud_build_type or "debug"
     ksud_by_arch = repack.find_ksud_binaries_by_arch(ksud_build_type, arch_filters)
     
     # Handle missing ksud
     missing_ksud_arches = [arch for arch in arch_filters if arch not in ksud_by_arch]
     if missing_ksud_arches:
-        existing_ksud_arches = set(repack.collect_existing_ksud_arches(apk_path))
+        existing_ksud_arches = set(repack.collect_existing_ksud_arches(apk_path, ksud_lib_name))
         missing_in_apk = [arch for arch in missing_ksud_arches if arch not in existing_ksud_arches]
         if missing_in_apk:
             raise RuntimeError(
                 f"ksud binary not found for {apk_path.name} architecture(s): {', '.join(missing_in_apk)}"
             )
-        print(f"[WARN] {apk_path.name}: using existing libksud.so for {', '.join(missing_ksud_arches)}")
+        print(f"[WARN] {apk_path.name}: using existing {ksud_lib_name} for {', '.join(missing_ksud_arches)}")
     
     # Generate output filename
     if args.output_name:
@@ -99,8 +100,8 @@ def process_single_apk(apk_path: Path, args: argparse.Namespace, out_dir: Path) 
             print(f"[WARN] {apk_path.name}: strip requested but tool not found")
     
     try:
-        repack.repack_apk(apk_path, unsigned_path, arch_filters, ksud_by_arch, strip_tool)
-        repack.assert_required_libs(unsigned_path, arch_filters)
+        repack.repack_apk(apk_path, unsigned_path, arch_filters, ksud_by_arch, strip_tool, ksud_lib_name)
+        repack.assert_required_libs(unsigned_path, arch_filters, ksud_lib_name)
         
         zipalign = repack.find_android_tool("zipalign")
         if zipalign is None:
@@ -182,6 +183,8 @@ def load_config_and_merge(args: argparse.Namespace) -> None:
             args.strip = file_cfg.get("strip", False)
         if not args.output_name:
             args.output_name = file_cfg.get("output_name", "")
+        if not args.ksud_lib_name:
+            args.ksud_lib_name = file_cfg.get("ksud_lib_name", "libksud.so")
         if not args.keystore_path:
             args.keystore_path = signing.get("keystore_path", "")
         if not args.key_alias:
